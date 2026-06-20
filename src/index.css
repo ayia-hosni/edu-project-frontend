@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme {
+  --font-cairo: 'Cairo', sans-serif;
+  --color-brand-lightBg: #F9FAFB;
+  --color-brand-primary: #4F46E5;
+  --color-brand-primaryDark: #4338CA;
+  --color-brand-secondary: #F5C754;
+  --color-brand-secondaryDark: #EAB308;
+  --color-brand-darkText: #1F2937;
+  --color-brand-accent: #6366F1;
+  --color-brand-cardBg: #FAF8F0;
+
+  --animate-float: float 4s ease-in-out infinite;
+  --animate-float-delayed: float 4s ease-in-out 2s infinite;
+  --animate-float-slow: float 6s ease-in-out 1s infinite;
+  --animate-slide-up: slideUp 0.6s ease-out forwards;
+  --animate-fade-in: fadeIn 0.8s ease-out forwards;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-12px); }
+}
+@keyframes slideUp {
+  0% { transform: translateY(30px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes fadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@layer base {
+  body {
+    font-family: 'Cairo', sans-serif;
+    background-color: #F9FAFB;
+    scroll-behavior: smooth;
+    margin: 0;
+    overflow-x: hidden;
+    color: #1e293b;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: #F9FAFB; }
+  ::-webkit-scrollbar-thumb { background: #4F46E5; border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4338CA; }
+}
+
+.glass-card {
+  background: rgba(250, 248, 240, 0.95);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 10px 40px -10px rgba(0,0,0,0.08);
+}
+.hero-gradient {
+  background: linear-gradient(135deg, #F9FAFB 0%, #EEF2F6 50%, #F5F3FF 100%);
+}
+.blob-1 {
+  background: radial-gradient(ellipse, rgba(79, 70, 229, 0.15) 0%, transparent 70%);
+}
+.blob-2 {
+  background: radial-gradient(ellipse, rgba(245, 199, 84, 0.25) 0%, transparent 70%);
+}
+.card-hover {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.card-hover:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 20px 60px -10px rgba(0,0,0,0.12);
+}
+.progress-bar {
+  background: linear-gradient(90deg, #F5C754, #4F46E5);
+  border-radius: 99px;
+  height: 6px;
+}
+.nav-pill { transition: all 0.25s ease; }
+.nav-pill:hover { color: #F5B841; }
+
+.badge-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  background: #4F46E5;
+  opacity: 0.3;
+  animation: badgePulse 2s infinite;
+}
+@keyframes badgePulse {
+  0%, 100% { transform: scale(1); opacity: 0.3; }
+  50% { transform: scale(1.15); opacity: 0; }
+}
