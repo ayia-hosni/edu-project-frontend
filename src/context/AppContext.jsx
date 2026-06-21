@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
 import { api, saveToken, clearToken } from '../api/api';
+import { INITIAL_COURSES, CATEGORIES, INSTRUCTORS, TESTIMONIALS } from '../data/data';
 
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
@@ -34,10 +35,10 @@ export function AppProvider({ children }) {
   // Load public catalog data on mount
   useEffect(() => {
     Promise.all([
-      api.getCourses().then(r => setCourses(r.data)),
-      api.getCategories().then(r => setCategories(r.data)),
-      api.getInstructors().then(r => setInstructors(r.data)),
-      api.getTestimonials().then(r => setTestimonials(r.data)),
+      api.getCourses().then(r => setCourses(r.data)).catch(() => setCourses(INITIAL_COURSES)),
+      api.getCategories().then(r => setCategories(r.data)).catch(() => setCategories(CATEGORIES)),
+      api.getInstructors().then(r => setInstructors(r.data)).catch(() => setInstructors(INSTRUCTORS)),
+      api.getTestimonials().then(r => setTestimonials(r.data)).catch(() => setTestimonials(TESTIMONIALS)),
     ]).finally(() => setLoading(false));
   }, []);
 
