@@ -8,6 +8,7 @@ import MyCoursesPage from './pages/MyCoursesPage';
 import CourseDetailsPage from './pages/CourseDetailsPage';
 import CheckoutPage from './pages/CheckoutPage';
 import AuthPage from './pages/AuthPage';
+import PricingPage from './pages/PricingPage';
 
 function AppShell() {
   const { currentPage } = useApp();
@@ -22,6 +23,7 @@ function AppShell() {
         {currentPage === 'course-details' && <CourseDetailsPage />}
         {currentPage === 'checkout' && <CheckoutPage />}
         {currentPage === 'auth' && <AuthPage />}
+        {currentPage === 'pricing' && <PricingPage />}
       </main>
       <Footer />
     </div>

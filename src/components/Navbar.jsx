@@ -4,6 +4,7 @@ const NAV_LINKS = [
   { label: 'الرئيسية', page: 'home' },
   { label: 'المقررات', page: 'courses' },
   { label: 'مقرراتي', page: 'my-courses' },
+  { label: 'الأسعار', page: 'pricing' },
 ];
 
 export default function Navbar() {
