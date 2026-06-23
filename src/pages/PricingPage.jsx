@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 /* ─── Icons ──────────────────────────────────────────────────── */
 const ServerIcon = () => (
@@ -302,9 +302,65 @@ const MEETING_PLATFORMS = [
 ];
 
 const STAGES = [
-  { label: 'الإطلاق', students: '0–200', server: 'Hetzner CX22 × 2', cost: '~$14–20', color: 'indigo' },
-  { label: 'النمو', students: '200–1,000', server: 'Hetzner CX32 × 2', cost: '~$18–30', color: 'violet' },
-  { label: 'التوسع', students: '1,000+', server: 'DigitalOcean × 2 + Managed DB', cost: '~$120–180', color: 'purple' },
+  {
+    label: 'الإطلاق',
+    students: '0–200',
+    server: 'Hetzner CX22 × 2',
+    cost: '~$14–20',
+    color: 'indigo',
+    recommended: true,
+    servers: [
+      { name: 'خادم التطبيق', spec: 'Hetzner CX22', detail: '2 vCPU · 4 GB RAM · 40 GB SSD', price: '~$4/شهر', role: 'Laravel API + Nginx + MySQL' },
+      { name: 'خادم الفصول', spec: 'Hetzner CX22', detail: '2 vCPU · 4 GB RAM · 40 GB SSD', price: '~$4/شهر', role: 'PlugNMeet (فصول مباشرة)' },
+    ],
+    services: [
+      { name: 'Cloudflare CDN', price: 'مجاني', note: 'تسريع + حماية DDoS' },
+      { name: 'Cloudflare R2 / Backblaze B2', price: '~$2–6/شهر', note: 'تخزين الملفات والفيديوهات' },
+      { name: 'Mailgun / Brevo', price: '~$0–3/شهر', note: 'إيميلات المعاملات' },
+    ],
+    db: 'MySQL على خادم التطبيق',
+    notes: ['مناسب للإطلاق والاختبار', 'يمكن الترقية لاحقاً بدون تغيير الكود', 'النسخ الاحتياطية يومياً من Hetzner'],
+  },
+  {
+    label: 'النمو',
+    students: '200–1,000',
+    server: 'Hetzner CX32 × 2',
+    cost: '~$18–30',
+    color: 'violet',
+    recommended: false,
+    servers: [
+      { name: 'خادم التطبيق', spec: 'Hetzner CX32', detail: '4 vCPU · 8 GB RAM · 80 GB SSD', price: '~$9/شهر', role: 'Laravel API + Nginx + Queue Workers' },
+      { name: 'خادم الفصول', spec: 'Hetzner CX32', detail: '4 vCPU · 8 GB RAM · 80 GB SSD', price: '~$9/شهر', role: 'PlugNMeet + MediaServer' },
+    ],
+    services: [
+      { name: 'Cloudflare CDN', price: 'مجاني', note: 'تسريع عالمي' },
+      { name: 'Cloudflare R2 / S3', price: '~$5–10/شهر', note: 'تخزين متوسع للمحتوى' },
+      { name: 'Redis (على خادم التطبيق)', price: 'مجاني', note: 'Cache وQueue' },
+      { name: 'Mailgun', price: '~$5/شهر', note: 'إيميلات + Notifications' },
+    ],
+    db: 'MySQL منفصل (خادم التطبيق) أو Hetzner DBaaS',
+    notes: ['فصل قواعد البيانات عن التطبيق يصبح ضرورياً', 'تفعيل Redis للـ Cache يرفع الأداء بشكل ملحوظ', 'مراقبة مستمرة بـ UptimeRobot أو Betterstack'],
+  },
+  {
+    label: 'التوسع',
+    students: '1,000+',
+    server: 'DigitalOcean × 2 + Managed DB',
+    cost: '~$120–180',
+    color: 'purple',
+    recommended: false,
+    servers: [
+      { name: 'خادم التطبيق', spec: 'DO General Purpose', detail: '4 vCPU · 8 GB RAM · 160 GB SSD', price: '~$48/شهر', role: 'Laravel API + Nginx + Queue' },
+      { name: 'خادم الفصول', spec: 'DO General Purpose', detail: '4 vCPU · 8 GB RAM · 160 GB SSD', price: '~$48/شهر', role: 'PlugNMeet + BigBlueButton احتياطي' },
+    ],
+    services: [
+      { name: 'DO Managed MySQL', price: '~$15/شهر', note: 'قاعدة بيانات مُدارة + backups تلقائية' },
+      { name: 'DO Spaces (Object Storage)', price: '~$5/شهر', note: 'تخزين غير محدود للملفات' },
+      { name: 'DO Managed Redis', price: '~$15/شهر', note: 'Cache وSession وQueue' },
+      { name: 'Cloudflare Pro', price: '~$20/شهر', note: 'CDN + Firewall متقدم' },
+    ],
+    db: 'DigitalOcean Managed MySQL (HA)',
+    notes: ['قاعدة بيانات مُدارة بنسخ احتياطية تلقائية وHA', 'يمكن إضافة Load Balancer ($12/شهر) عند الحاجة', 'Staging environment منفصل للاختبار'],
+  },
 ];
 
 /* ─── Sub-components ──────────────────────────────────────────── */
@@ -337,197 +393,213 @@ function QualityStars({ rating }) {
 }
 
 /* ─── Estimation Data ─────────────────────────────────────────── */
-const PART_A = [
+const RATE_PER_HOUR = 350;
+const RATE_USD_PER_HOUR = 7;
+
+const TYPE_LABELS = {
+  frontend: 'واجهة',
+  backend: 'خلفية',
+  fullstack: 'واجهة + خلفية',
+  qa: 'جودة',
+};
+const TYPE_COLORS = {
+  frontend: 'bg-blue-100 text-blue-600',
+  backend: 'bg-green-100 text-green-700',
+  fullstack: 'bg-violet-100 text-violet-700',
+  qa: 'bg-amber-100 text-amber-700',
+};
+
+const INITIAL_FEATURES = [
   {
-    id: 'A1',
-    title: 'تطبيق الطالب',
-    titleEn: 'Student Web App',
-    hours: 82,
-    egp: 28700,
-    usd: 574,
-    color: 'indigo',
-    status: 'completed',
+    id: 'F1', title: 'إعداد المشروع والبنية الأساسية', color: 'slate', selected: true,
     items: [
-      { name: 'إعداد المشروع (Vite, React, Tailwind, RTL)', hours: 4 },
-      { name: 'المصادقة — تسجيل، دخول، خروج', hours: 8 },
-      { name: 'الصفحة الرئيسية — Hero، المقررات، الفئات، الشهادات', hours: 12 },
-      { name: 'قائمة المقررات — بحث وفلترة', hours: 8 },
-      { name: 'صفحة تفاصيل المقرر — الدروس، المراجعات، التسجيل', hours: 12 },
-      { name: 'مقرراتي — التقدم في الدروس', hours: 6 },
-      { name: 'صفحة الدفع (واجهة)', hours: 8 },
-      { name: 'المكونات المشتركة — Navbar، Footer، بطاقات', hours: 10 },
-      { name: 'حالة التطبيق وطبقة API', hours: 14 },
+      { id: 'F1-1', name: 'إعداد المشروع (Vite, React, Tailwind, RTL)', hours: 2, type: 'frontend' },
+      { id: 'F1-2', name: 'حالة التطبيق وطبقة API', hours: 4, type: 'frontend' },
+      { id: 'F1-3', name: 'إعداد Laravel 13 + Sanctum + CORS', hours: 2, type: 'backend' },
+      { id: 'F1-4', name: 'قاعدة البيانات — 11 نموذجاً و11 migration', hours: 2, type: 'backend' },
     ],
   },
   {
-    id: 'A2',
-    title: 'لوحة المعلم',
-    titleEn: 'Instructor Dashboard',
-    hours: 44,
-    egp: 15400,
-    usd: 308,
-    color: 'violet',
-    status: 'completed',
+    id: 'F2', title: 'المصادقة — تسجيل ودخول وخروج', color: 'blue', selected: true,
     items: [
-      { name: 'إعداد المشروع + تخطيط Sidebar', hours: 4 },
-      { name: 'التخطيط — Sidebar، Header، موبايل', hours: 6 },
-      { name: 'تبويب النظرة العامة — KPIs، إجراءات سريعة', hours: 6 },
-      { name: 'تبويب المقررات — جدول وإضافة وحذف', hours: 6 },
-      { name: 'تبويب الطلاب — جدول بيانات التسجيل', hours: 4 },
-      { name: 'تبويب التحليلات — مخططات الإيرادات والتسجيل', hours: 8 },
-      { name: 'تبويب الإعدادات — نموذج الملف الشخصي', hours: 4 },
-      { name: 'نافذة إضافة مقرر — نموذج متعدد الحقول', hours: 6 },
+      { id: 'F2-1', name: 'صفحات تسجيل الدخول والتسجيل', hours: 3, type: 'frontend' },
+      { id: 'F2-2', name: 'API المصادقة — تسجيل، دخول، خروج', hours: 3, type: 'backend' },
     ],
   },
   {
-    id: 'A3',
-    title: 'Backend API',
-    titleEn: 'Laravel 13 API',
-    hours: 63,
-    egp: 22050,
-    usd: 441,
-    color: 'emerald',
-    status: 'completed',
+    id: 'F3', title: 'الصفحة الرئيسية والمكونات المشتركة', color: 'indigo', selected: true,
     items: [
-      { name: 'إعداد Laravel 13 + Sanctum + CORS', hours: 6 },
-      { name: 'API المصادقة — تسجيل، دخول، خروج', hours: 8 },
-      { name: 'API المقررات — قائمة، تفاصيل، بحث', hours: 10 },
-      { name: 'API الفئات', hours: 3 },
-      { name: 'API المدرسين', hours: 4 },
-      { name: 'API الشهادات', hours: 3 },
-      { name: 'API التسجيل', hours: 6 },
-      { name: 'API قائمة المفضلة', hours: 5 },
-      { name: 'API تقدم الدروس', hours: 6 },
-      { name: 'API الكوبونات', hours: 6 },
-      { name: 'قاعدة البيانات — 11 نموذجاً و11 migration', hours: 6 },
+      { id: 'F3-1', name: 'الصفحة الرئيسية — Hero، المقررات، الفئات، الشهادات', hours: 5, type: 'frontend' },
+      { id: 'F3-2', name: 'المكونات المشتركة — Navbar، Footer، بطاقات', hours: 4, type: 'frontend' },
+      { id: 'F3-3', name: 'API الفئات', hours: 2, type: 'backend' },
+      { id: 'F3-4', name: 'API المدرسين', hours: 2, type: 'backend' },
+      { id: 'F3-5', name: 'API الشهادات', hours: 1, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F4', title: 'قائمة المقررات وتفاصيلها', color: 'violet', selected: true,
+    items: [
+      { id: 'F4-1', name: 'قائمة المقررات — بحث وفلترة', hours: 4, type: 'frontend' },
+      { id: 'F4-2', name: 'صفحة تفاصيل المقرر — الدروس، المراجعات، التسجيل', hours: 5, type: 'frontend' },
+      { id: 'F4-3', name: 'API المقررات — قائمة، تفاصيل، بحث', hours: 4, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F5', title: 'مقرراتي وتقدم الدروس والمفضلة', color: 'emerald', selected: true,
+    items: [
+      { id: 'F5-1', name: 'صفحة مقرراتي — التقدم في الدروس', hours: 2, type: 'frontend' },
+      { id: 'F5-2', name: 'API التسجيل', hours: 3, type: 'backend' },
+      { id: 'F5-3', name: 'API قائمة المفضلة', hours: 2, type: 'backend' },
+      { id: 'F5-4', name: 'API تقدم الدروس', hours: 2, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F6', title: 'الدفع — Moyasar + كوبونات + فاتورة', color: 'green', selected: true,
+    items: [
+      { id: 'F6-1', name: 'صفحة الدفع — نموذج Moyasar', hours: 5, type: 'frontend' },
+      { id: 'F6-2', name: 'صفحة نجاح الدفع', hours: 2, type: 'frontend' },
+      { id: 'F6-3', name: 'صفحة فشل الدفع / إعادة المحاولة', hours: 2, type: 'frontend' },
+      { id: 'F6-4', name: 'ربط Moyasar API', hours: 8, type: 'backend' },
+      { id: 'F6-5', name: 'Webhook → تسجيل تلقائي للطالب', hours: 6, type: 'backend' },
+      { id: 'F6-6', name: 'إيصال وفاتورة بريد إلكتروني تلقائية', hours: 5, type: 'backend' },
+      { id: 'F6-7', name: 'API الكوبونات + ربطها عند الدفع', hours: 4, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F7', title: 'لوحة المعلم — كاملة ومربوطة بالـ API', color: 'orange', selected: true,
+    items: [
+      { id: 'F7-1', name: 'إعداد المشروع + تخطيط Sidebar', hours: 2, type: 'frontend' },
+      { id: 'F7-2', name: 'التخطيط — Sidebar، Header، موبايل', hours: 3, type: 'frontend' },
+      { id: 'F7-3', name: 'تبويب النظرة العامة — KPIs، إجراءات سريعة', hours: 3, type: 'frontend' },
+      { id: 'F7-4', name: 'تبويب المقررات — جدول وإضافة وحذف', hours: 3, type: 'frontend' },
+      { id: 'F7-5', name: 'تبويب الطلاب — جدول بيانات التسجيل', hours: 2, type: 'frontend' },
+      { id: 'F7-6', name: 'تبويب التحليلات — مخططات الإيرادات والتسجيل', hours: 4, type: 'frontend' },
+      { id: 'F7-7', name: 'تبويب الإعدادات — نموذج الملف الشخصي', hours: 2, type: 'frontend' },
+      { id: 'F7-8', name: 'نافذة إضافة مقرر — نموذج متعدد الحقول', hours: 3, type: 'frontend' },
+      { id: 'F7-9', name: 'تدفق إضافة مقرر مع رفع الفيديو', hours: 5, type: 'frontend' },
+      { id: 'F7-10', name: 'محرر الدروس والمحتوى', hours: 8, type: 'frontend' },
+      { id: 'F7-11', name: 'تبويب الجلسات المباشرة (واجهة)', hours: 3, type: 'frontend' },
+      { id: 'F7-12', name: 'ربط 5 تبويبات بالـ API الحقيقي', hours: 7, type: 'backend' },
+      { id: 'F7-13', name: 'تبويب الأرباح والمدفوعات (API)', hours: 3, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F8', title: 'الفصول المباشرة — PlugNMeet', color: 'sky', selected: true,
+    items: [
+      { id: 'F8-1', name: 'قائمة الجلسات القادمة للطالب', hours: 3, type: 'frontend' },
+      { id: 'F8-2', name: 'صفحة دخول الفصل المباشر', hours: 5, type: 'frontend' },
+      { id: 'F8-3', name: 'جدولة جلسة جديدة للمعلم', hours: 5, type: 'frontend' },
+      { id: 'F8-4', name: 'تقويم الفصول المشترك', hours: 3, type: 'frontend' },
+      { id: 'F8-5', name: 'نشر PlugNMeet على الخادم', hours: 5, type: 'backend' },
+      { id: 'F8-6', name: 'Backend: جلسات، قاعدة بيانات، API', hours: 10, type: 'backend' },
+      { id: 'F8-7', name: 'تسجيل الجلسات على التخزين السحابي', hours: 4, type: 'backend' },
+      { id: 'F8-8', name: 'تتبع الحضور', hours: 3, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F9a', title: 'أدمن — النظرة العامة والوصول', color: 'rose', selected: true,
+    items: [
+      { id: 'F9a-1', name: 'صلاحيات الأدمن — Middleware وحماية المسارات', hours: 2, type: 'backend' },
+      { id: 'F9a-2', name: 'نظرة عامة — بطاقات KPI وأحدث المعاملات', hours: 4, type: 'fullstack' },
+    ],
+  },
+  {
+    id: 'F9b', title: 'أدمن — إدارة المستخدمين', color: 'rose', selected: true,
+    items: [
+      { id: 'F9b-1', name: 'جدول المستخدمين — بحث، تصفية، عرض الملف', hours: 3, type: 'fullstack' },
+      { id: 'F9b-2', name: 'تعليق / تفعيل / حذف الحسابات', hours: 2, type: 'fullstack' },
+    ],
+  },
+  {
+    id: 'F9c', title: 'أدمن — إدارة المقررات', color: 'rose', selected: true,
+    items: [
+      { id: 'F9c-1', name: 'جدول المقررات مع بحث وتصفية', hours: 2, type: 'fullstack' },
+      { id: 'F9c-2', name: 'قبول / رفض / حذف / تعديل المقررات', hours: 3, type: 'fullstack' },
+    ],
+  },
+  {
+    id: 'F9d', title: 'أدمن — الفئات والكوبونات', color: 'rose', selected: true,
+    items: [
+      { id: 'F9d-1', name: 'إدارة الفئات — إضافة، تعديل، حذف', hours: 2, type: 'fullstack' },
+      { id: 'F9d-2', name: 'إنشاء وتعديل وتعطيل كوبونات الخصم', hours: 2, type: 'fullstack' },
+    ],
+  },
+  {
+    id: 'F9e', title: 'أدمن — الإيرادات والمدفوعات', color: 'rose', selected: true,
+    items: [
+      { id: 'F9e-1', name: 'مخطط الإيرادات الشهرية وتوزيع الدورات', hours: 3, type: 'fullstack' },
+      { id: 'F9e-2', name: 'تفصيل الإيرادات وسجل المعاملات', hours: 2, type: 'fullstack' },
+      { id: 'F9e-3', name: 'تصدير التقارير المالية', hours: 1, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F9f', title: 'أدمن — الجلسات المباشرة', color: 'rose', selected: true,
+    items: [
+      { id: 'F9f-1', name: 'قائمة جميع الجلسات المجدولة والمنتهية', hours: 2, type: 'fullstack' },
+    ],
+  },
+  {
+    id: 'F10', title: 'ميزات الذكاء الاصطناعي', color: 'purple', selected: false,
+    items: [
+      { id: 'F10-1', name: 'مولّد اختبارات تلقائي من محتوى الدرس', hours: 10, type: 'fullstack' },
+      { id: 'F10-2', name: 'توصيات مخصصة لكل طالب', hours: 12, type: 'backend' },
+      { id: 'F10-3', name: 'Chatbot لكل مقرر', hours: 16, type: 'fullstack' },
+      { id: 'F10-4', name: 'ملخصات الدروس التلقائية', hours: 6, type: 'backend' },
+      { id: 'F10-5', name: 'نسخ الفيديو بـ Whisper AI', hours: 6, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F11', title: 'الإشعارات والبريد الإلكتروني', color: 'amber', selected: true,
+    items: [
+      { id: 'F11-1', name: 'مركز الإشعارات داخل التطبيق', hours: 7, type: 'frontend' },
+      { id: 'F11-2', name: 'إيميلات المعاملات — ترحيب، تسجيل، فاتورة', hours: 5, type: 'backend' },
+      { id: 'F11-3', name: 'إشعارات Push للمتصفح', hours: 6, type: 'backend' },
+    ],
+  },
+  {
+    id: 'F12', title: 'النشر والبنية التحتية', color: 'slate', selected: true,
+    items: [
+      { id: 'F12-1', name: 'CI/CD pipeline — GitHub Actions', hours: 2, type: 'backend' },
+      { id: 'F12-2', name: 'تخزين سحابي للملفات والفيديو', hours: 2, type: 'backend' },
+      { id: 'F12-3', name: 'إعداد Cloudflare CDN', hours: 2, type: 'backend' },
+      { id: 'F12-4', name: 'SSL والدومين وإعدادات DNS', hours: 1, type: 'backend' },
+    ],
+  },
+  {
+    id: 'QA', title: 'اختبار وضمان الجودة', color: 'rose', selected: true,
+    items: [
+      { id: 'QA-1', name: 'اختبار شامل لجميع تدفقات المستخدم', hours: 12, type: 'qa' },
+      { id: 'QA-2', name: 'إصلاح الأخطاء من QA', hours: 12, type: 'qa' },
+      { id: 'QA-3', name: 'مراجعة وصقل واجهة RTL العربية', hours: 6, type: 'qa' },
     ],
   },
 ];
 
-const PART_B = [
-  {
-    id: 'B1',
-    title: 'بوابة الدفع — Moyasar',
-    hours: 36,
-    egp: 12600,
-    usd: 252,
-    color: 'green',
-    items: [
-      { name: 'ربط نموذج الدفع بـ Moyasar API', hours: 10 },
-      { name: 'صفحة نجاح الدفع', hours: 4 },
-      { name: 'صفحة فشل الدفع / إعادة المحاولة', hours: 4 },
-      { name: 'Webhook → تسجيل تلقائي للطالب', hours: 8 },
-      { name: 'إيصال وفاتورة بريد إلكتروني تلقائية', hours: 6 },
-      { name: 'ربط الكوبون عند الدفع', hours: 4 },
-    ],
-  },
-  {
-    id: 'B2',
-    title: 'الفصول المباشرة — PlugNMeet',
-    hours: 58,
-    egp: 20300,
-    usd: 406,
-    color: 'blue',
-    items: [
-      { name: 'نشر PlugNMeet على الخادم', hours: 6 },
-      { name: 'Backend: جلسات، قاعدة بيانات، API', hours: 14 },
-      { name: 'الطالب: قائمة الجلسات القادمة', hours: 6 },
-      { name: 'الطالب: صفحة دخول الفصل', hours: 8 },
-      { name: 'المعلم: جدولة جلسة جديدة', hours: 8 },
-      { name: 'تقويم الفصول المشترك', hours: 4 },
-      { name: 'تسجيل الجلسات على التخزين السحابي', hours: 6 },
-      { name: 'تتبع الحضور', hours: 6 },
-    ],
-  },
-  {
-    id: 'B3',
-    title: 'لوحة تحكم الأدمن',
-    hours: 58,
-    egp: 20300,
-    usd: 406,
-    color: 'orange',
-    items: [
-      { name: 'نظرة عامة — إحصاءات حية وإيرادات', hours: 8 },
-      { name: 'إدارة المستخدمين — عرض، تعليق، تفعيل', hours: 10 },
-      { name: 'إدارة المقررات — CRUD كامل + الموافقة', hours: 10 },
-      { name: 'إدارة الفئات', hours: 5 },
-      { name: 'إدارة الكوبونات', hours: 5 },
-      { name: 'الإيرادات والمدفوعات — تقارير وتصدير', hours: 10 },
-      { name: 'الإشراف على الجلسات المباشرة', hours: 5 },
-      { name: 'صلاحيات الأدمن وحماية المسارات', hours: 5 },
-    ],
-  },
-  {
-    id: 'B4',
-    title: 'لوحة المعلم — ربط ومكتمل',
-    hours: 48,
-    egp: 16800,
-    usd: 336,
-    color: 'violet',
-    items: [
-      { name: 'ربط 5 تبويبات بالـ API الحقيقي', hours: 14 },
-      { name: 'تدفق إضافة مقرر مع رفع الفيديو', hours: 8 },
-      { name: 'محرر الدروس والمحتوى', hours: 14 },
-      { name: 'تبويب الجلسات المباشرة', hours: 6 },
-      { name: 'تبويب الأرباح والمدفوعات', hours: 6 },
-    ],
-  },
-  {
-    id: 'B5',
-    title: 'ميزات الذكاء الاصطناعي',
-    hours: 74,
-    egp: 25900,
-    usd: 518,
-    color: 'purple',
-    items: [
-      { name: 'مولّد اختبارات تلقائي من محتوى الدرس', hours: 14 },
-      { name: 'توصيات مخصصة لكل طالب', hours: 18 },
-      { name: 'Chatbot لكل مقرر', hours: 22 },
-      { name: 'ملخصات الدروس التلقائية', hours: 8 },
-      { name: 'نسخ الفيديو بـ Whisper AI', hours: 12 },
-    ],
-  },
-  {
-    id: 'B6',
-    title: 'الإشعارات والبريد الإلكتروني',
-    hours: 32,
-    egp: 11200,
-    usd: 224,
-    color: 'sky',
-    items: [
-      { name: 'إيميلات المعاملات — ترحيب، تسجيل، فاتورة', hours: 8 },
-      { name: 'مركز الإشعارات داخل التطبيق', hours: 14 },
-      { name: 'إشعارات Push للمتصفح', hours: 10 },
-    ],
-  },
-  {
-    id: 'B7',
-    title: 'النشر والبنية التحتية',
-    hours: 16,
-    egp: 5600,
-    usd: 112,
-    color: 'slate',
-    items: [
-      { name: 'CI/CD pipeline — GitHub Actions', hours: 6 },
-      { name: 'تخزين سحابي للملفات والفيديو', hours: 4 },
-      { name: 'إعداد Cloudflare CDN', hours: 3 },
-      { name: 'SSL والدومين وإعدادات DNS', hours: 3 },
-    ],
-  },
-  {
-    id: 'QA',
-    title: 'اختبار وضمان الجودة',
-    hours: 44,
-    egp: 15400,
-    usd: 308,
-    color: 'rose',
-    items: [
-      { name: 'اختبار شامل لجميع تدفقات المستخدم', hours: 18 },
-      { name: 'إصلاح الأخطاء من QA', hours: 16 },
-      { name: 'مراجعة وصقل واجهة RTL العربية', hours: 10 },
-    ],
-  },
+const PAGES_OPTIONS = [
+  { id: 'auth',          label: 'المصادقة — تسجيل ودخول',          features: ['F2'] },
+  { id: 'home',          label: 'الصفحة الرئيسية',                  features: ['F3'] },
+  { id: 'courses',       label: 'قائمة المقررات وتفاصيلها',         features: ['F4'] },
+  { id: 'my-courses',    label: 'مقرراتي والتقدم',                   features: ['F5'] },
+  { id: 'payment',       label: 'صفحة الدفع والكوبونات',             features: ['F6'] },
+  { id: 'live',          label: 'الفصول المباشرة',                   features: ['F8'] },
+  { id: 'notifications', label: 'الإشعارات والبريد الإلكتروني',      features: ['F11'] },
 ];
+
+const DASHBOARDS_OPTIONS = [
+  { id: 'instructor', label: 'لوحة المعلم',             features: ['F7'] },
+  { id: 'ai',         label: 'ميزات الذكاء الاصطناعي',  features: ['F10'] },
+];
+
+const ADMIN_OPTIONS = [
+  { id: 'admin-overview',  label: 'نظرة عامة + صلاحيات',   features: ['F9a'] },
+  { id: 'admin-users',     label: 'إدارة المستخدمين',        features: ['F9b'] },
+  { id: 'admin-courses',   label: 'إدارة المقررات',           features: ['F9c'] },
+  { id: 'admin-cats',      label: 'الفئات والكوبونات',        features: ['F9d'] },
+  { id: 'admin-revenue',   label: 'الإيرادات والمدفوعات',     features: ['F9e'] },
+  { id: 'admin-sessions',  label: 'الجلسات المباشرة',         features: ['F9f'] },
+];
+
+const ALWAYS_VISIBLE = new Set(['F1', 'F12', 'QA']);
 
 const TIMELINE = [
   { week: 'الأسبوع 1', phase: 'بوابة الدفع', deliverable: 'الدفع يعمل، التسجيل تلقائي، الفواتير تُرسل', color: 'green' },
@@ -559,6 +631,91 @@ const COLOR_MAP = {
   teal:  { bg: 'bg-teal-500',  light: 'bg-teal-50',  text: 'text-teal-700',  border: 'border-teal-200'  },
 };
 
+/* ─── MultiSelect ────────────────────────────────────────────── */
+function MultiSelect({ label, icon, options, selected, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    function handle(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+    document.addEventListener('mousedown', handle);
+    return () => document.removeEventListener('mousedown', handle);
+  }, []);
+
+  const allSelected = options.every(o => selected.includes(o.id));
+  const toggle = (id) => onChange(selected.includes(id) ? selected.filter(s => s !== id) : [...selected, id]);
+  const toggleAll = () => onChange(allSelected ? [] : options.map(o => o.id));
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        onClick={() => setOpen(v => !v)}
+        className={`w-full flex items-center justify-between gap-3 bg-white border-2 rounded-2xl px-4 py-3 text-right transition-all ${open ? 'border-[#4F46E5] shadow-md shadow-[#4F46E5]/10' : 'border-slate-200 hover:border-slate-300'}`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="flex-shrink-0 text-[#4F46E5]">{icon}</span>
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold text-slate-400 leading-none mb-0.5">{label}</div>
+            <div className="text-sm font-black text-slate-800 truncate">
+              {selected.length === 0
+                ? 'لم يتم الاختيار'
+                : selected.length === options.length
+                ? 'الكل محدد'
+                : options.filter(o => selected.includes(o.id)).map(o => o.label).join('، ')}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <button
+            onClick={(e) => { e.stopPropagation(); toggleAll(); }}
+            className={`text-[10px] font-black px-2 py-1 rounded-lg transition-all ${
+              allSelected
+                ? 'bg-[#4F46E5]/10 text-[#4F46E5] hover:bg-red-50 hover:text-red-500'
+                : 'bg-slate-100 text-slate-500 hover:bg-[#4F46E5]/10 hover:text-[#4F46E5]'
+            }`}
+          >
+            {allSelected ? 'إلغاء الكل' : 'تحديد الكل'}
+          </button>
+          <svg className={`w-4 h-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+      </button>
+
+      {open && (
+        <div className="absolute top-full mt-2 w-full bg-white rounded-2xl border border-slate-100 shadow-2xl shadow-slate-200/60 z-50 overflow-hidden">
+          <div className="px-3 py-2 border-b border-slate-50 flex items-center justify-between">
+            <span className="text-[10px] font-bold text-slate-400">{selected.length} من {options.length} محدد</span>
+            <button onClick={toggleAll} className="text-xs font-black text-[#4F46E5] hover:text-[#4338CA] transition-colors">
+              {allSelected ? 'إلغاء الكل' : 'تحديد الكل'}
+            </button>
+          </div>
+          <div className="py-2 px-2 space-y-0.5">
+            {options.map(opt => (
+              <button
+                key={opt.id}
+                onClick={() => toggle(opt.id)}
+                className="w-full flex items-center gap-3 text-right px-3 py-2.5 rounded-xl hover:bg-slate-50 transition-colors"
+              >
+                <span className={`w-4 h-4 rounded-md border-2 flex-shrink-0 flex items-center justify-center transition-all ${
+                  selected.includes(opt.id) ? 'bg-[#4F46E5] border-[#4F46E5]' : 'border-slate-300'
+                }`}>
+                  {selected.includes(opt.id) && (
+                    <svg className="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                    </svg>
+                  )}
+                </span>
+                <span className="text-sm font-bold text-slate-700">{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ─── Tabs ────────────────────────────────────────────────────── */
 const TABS = [
   { id: 'vps', label: 'استضافة VPS', icon: <ServerIcon /> },
@@ -573,6 +730,25 @@ export default function PricingPage() {
   const [expandedVPS, setExpandedVPS] = useState(null);
   const [expandedGW, setExpandedGW] = useState(null);
   const [expandedMeet, setExpandedMeet] = useState(null);
+  const [features, setFeatures] = useState(() =>
+    INITIAL_FEATURES.map(f => ({ ...f, items: f.items.map(i => ({ ...i })) }))
+  );
+
+  const [selectedPages, setSelectedPages] = useState(() => PAGES_OPTIONS.map(o => o.id));
+  const [selectedDashboards, setSelectedDashboards] = useState(() =>
+    DASHBOARDS_OPTIONS.filter(o => o.id !== 'ai').map(o => o.id)
+  );
+  const [selectedAdmin, setSelectedAdmin] = useState(() => ADMIN_OPTIONS.map(o => o.id));
+
+  const toggleFeature = (id) =>
+    setFeatures(prev => prev.map(f => f.id === id ? { ...f, selected: !f.selected } : f));
+
+  const updateHours = (featureId, itemId, val) =>
+    setFeatures(prev => prev.map(f =>
+      f.id === featureId
+        ? { ...f, items: f.items.map(i => i.id === itemId ? { ...i, hours: Math.max(0, Number(val) || 0) } : i) }
+        : f
+    ));
 
   return (
     <div className="min-h-screen bg-[#F9FAFB]">
@@ -753,18 +929,90 @@ export default function PricingPage() {
             </div>
 
             {/* Recommended stage plan */}
-            <div className="bg-white rounded-3xl border border-slate-100 shadow-md p-8 mb-6">
+            <div className="mb-6">
               <h3 className="text-xl font-black text-slate-900 mb-6 text-center">خطة الاستضافة المقترحة حسب مرحلة النمو</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {STAGES.map((s, i) => (
-                  <div key={s.label} className={`rounded-2xl p-5 border-2 ${i === 0 ? 'border-[#4F46E5] bg-[#4F46E5]/5' : 'border-slate-100 bg-slate-50'}`}>
-                    <div className={`text-xs font-black mb-1 ${i === 0 ? 'text-[#4F46E5]' : 'text-slate-400'}`}>المرحلة {i + 1}</div>
-                    <div className="text-lg font-black text-slate-900 mb-1">{s.label}</div>
-                    <div className="text-xs text-slate-500 font-medium mb-3">{s.students} طالب</div>
-                    <div className="text-xs text-slate-600 font-bold mb-3">{s.server}</div>
-                    <div className={`text-2xl font-black ${i === 0 ? 'text-[#4F46E5]' : 'text-slate-800'}`}>{s.cost}<span className="text-xs font-medium text-slate-400">/شهر</span></div>
-                  </div>
-                ))}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {STAGES.map((s, i) => {
+                  const accent = i === 0 ? '#4F46E5' : i === 1 ? '#7C3AED' : '#9333EA';
+                  const accentBg = i === 0 ? 'bg-[#4F46E5]' : i === 1 ? 'bg-violet-600' : 'bg-purple-600';
+                  const accentText = i === 0 ? 'text-[#4F46E5]' : i === 1 ? 'text-violet-600' : 'text-purple-600';
+                  const accentBorder = i === 0 ? 'border-[#4F46E5]' : i === 1 ? 'border-violet-300' : 'border-purple-300';
+                  const accentLight = i === 0 ? 'bg-[#4F46E5]/8' : i === 1 ? 'bg-violet-50' : 'bg-purple-50';
+                  return (
+                    <div key={s.label} className={`bg-white rounded-3xl border-2 ${i === 0 ? 'border-[#4F46E5] shadow-xl shadow-[#4F46E5]/10' : 'border-slate-100 shadow-md'} overflow-hidden`}>
+                      {/* Header */}
+                      {i === 0 && (
+                        <div className="bg-gradient-to-l from-[#4F46E5] to-[#6366F1] text-white text-xs font-black text-center py-2 tracking-wide">
+                          ★ ابدأ هنا — الإعداد المثالي للإطلاق
+                        </div>
+                      )}
+                      <div className={`${accentLight} border-b ${accentBorder} p-5`}>
+                        <div className={`text-[10px] font-black ${accentText} mb-1`}>المرحلة {i + 1}</div>
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="text-xl font-black text-slate-900">{s.label}</div>
+                            <div className="text-xs text-slate-500 font-medium mt-0.5">{s.students} طالب</div>
+                          </div>
+                          <div className="text-right">
+                            <div className={`text-2xl font-black ${accentText}`}>{s.cost}</div>
+                            <div className="text-[10px] text-slate-400 font-medium">/شهر</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-5 space-y-5">
+                        {/* Servers */}
+                        <div>
+                          <div className="text-[10px] font-black text-slate-400 uppercase mb-2">الخوادم</div>
+                          <div className="space-y-2">
+                            {s.servers.map(srv => (
+                              <div key={srv.name} className="bg-slate-50 rounded-2xl p-3">
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs font-black text-slate-800">{srv.name}</span>
+                                  <span className={`text-[10px] font-black ${accentText}`}>{srv.price}</span>
+                                </div>
+                                <div className="text-[10px] font-bold text-slate-500">{srv.spec} — {srv.detail}</div>
+                                <div className={`text-[10px] font-bold ${accentText} mt-0.5`}>{srv.role}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Database */}
+                        <div>
+                          <div className="text-[10px] font-black text-slate-400 uppercase mb-2">قاعدة البيانات</div>
+                          <div className="bg-slate-50 rounded-xl px-3 py-2 text-[11px] font-bold text-slate-700">{s.db}</div>
+                        </div>
+
+                        {/* Services */}
+                        <div>
+                          <div className="text-[10px] font-black text-slate-400 uppercase mb-2">الخدمات الإضافية</div>
+                          <div className="space-y-1.5">
+                            {s.services.map(svc => (
+                              <div key={svc.name} className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className="text-[11px] font-bold text-slate-700">{svc.name}</span>
+                                  <span className="text-[10px] text-slate-400 font-medium"> — {svc.note}</span>
+                                </div>
+                                <span className={`text-[10px] font-black ${accentText} flex-shrink-0`}>{svc.price}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Notes */}
+                        <div className={`${accentLight} rounded-2xl p-3 space-y-1.5`}>
+                          {s.notes.map(n => (
+                            <div key={n} className="flex items-start gap-1.5">
+                              <span className={`${accentText} mt-0.5 flex-shrink-0`}><CheckIcon /></span>
+                              <span className="text-[10px] text-slate-600 font-medium">{n}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1015,218 +1263,221 @@ export default function PricingPage() {
         )}
 
         {/* ══ ESTIMATION TAB ════════════════════════════════════ */}
-        {activeTab === 'estimation' && (
+        {activeTab === 'estimation' && (() => {
+          const visibleIds = new Set([
+            ...ALWAYS_VISIBLE,
+            ...PAGES_OPTIONS.filter(o => selectedPages.includes(o.id)).flatMap(o => o.features),
+            ...DASHBOARDS_OPTIONS.filter(o => selectedDashboards.includes(o.id)).flatMap(o => o.features),
+            ...ADMIN_OPTIONS.filter(o => selectedAdmin.includes(o.id)).flatMap(o => o.features),
+          ]);
+          const visibleFeatures = features.filter(f => visibleIds.has(f.id));
+          const totalHours = visibleFeatures.filter(f => f.selected).reduce((acc, f) => acc + f.items.reduce((a, i) => a + i.hours, 0), 0);
+          const totalEGP = totalHours * RATE_PER_HOUR;
+          const totalUSD = totalHours * RATE_USD_PER_HOUR;
+          const selectedCount = visibleFeatures.filter(f => f.selected).length;
+          return (
           <div>
             <SectionHeader
               icon={<DocIcon />}
               title="تقدير التكلفة"
-              subtitle="عرض سعر مفصّل للمشروع"
+              subtitle="اختر الميزات وعدّل الساعات"
               gradient="bg-gradient-to-l from-amber-500 to-orange-500"
             />
 
             {/* Pricing basis */}
-            <div className="bg-white rounded-3xl border border-slate-100 shadow-md p-6 mb-10">
-              <h3 className="font-black text-slate-900 text-lg mb-5 flex items-center gap-2">
-                <span className="w-7 h-7 bg-[#4F46E5] rounded-xl flex items-center justify-center text-white text-xs font-black">i</span>
-                أساس التسعير
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                {[
-                  { label: 'ملف المطور', value: 'Mid-Senior Laravel + React' },
-                  { label: 'السعر بالساعة', value: '350 ج.م (~$7)', highlight: true },
-                  { label: 'سعر الصرف', value: '1 USD = 50 ج.م' },
-                  { label: 'طريقة التقدير', value: 'يدوي + مساعدة AI' },
-                ].map(p => (
-                  <div key={p.label} className={`rounded-2xl p-4 ${p.highlight ? 'bg-[#4F46E5] text-white' : 'bg-slate-50'}`}>
-                    <div className={`text-[10px] font-bold mb-1 ${p.highlight ? 'text-white/70' : 'text-slate-400'}`}>{p.label}</div>
-                    <div className={`text-sm font-black leading-tight ${p.highlight ? 'text-white' : 'text-slate-800'}`}>{p.value}</div>
-                  </div>
-                ))}
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+              {[
+                { label: 'ملف المطور', value: 'Mid-Senior Laravel + React' },
+                { label: 'السعر بالساعة', value: '350 ج.م (~$7)', highlight: true },
+                { label: 'سعر الصرف', value: '1 USD = 50 ج.م' },
+                { label: 'طريقة التقدير', value: 'يدوي + مساعدة AI' },
+              ].map(p => (
+                <div key={p.label} className={`rounded-2xl p-4 ${p.highlight ? 'bg-[#4F46E5] text-white' : 'bg-white border border-slate-100 shadow-sm'}`}>
+                  <div className={`text-[10px] font-bold mb-1 ${p.highlight ? 'text-white/70' : 'text-slate-400'}`}>{p.label}</div>
+                  <div className={`text-sm font-black leading-tight ${p.highlight ? 'text-white' : 'text-slate-800'}`}>{p.value}</div>
+                </div>
+              ))}
             </div>
 
-            {/* Grand total banner */}
-            <div className="bg-gradient-to-l from-[#1F2937] to-[#374151] rounded-3xl p-6 mb-10 text-white flex flex-wrap items-center justify-between gap-6">
+            {/* Live total banner */}
+            <div className="bg-gradient-to-l from-[#1F2937] to-[#374151] rounded-3xl p-6 mb-8 text-white flex flex-wrap items-center justify-between gap-6 transition-all">
               <div>
-                <div className="text-sm font-bold opacity-60 mb-1">إجمالي المشروع الكامل</div>
-                <div className="text-4xl font-black">194,250 ج.م</div>
-                <div className="text-[#F5C754] font-black text-xl">$3,885 USD</div>
+                <div className="text-sm font-bold opacity-60 mb-1">إجمالي الميزات المحددة ({selectedCount} من {features.length})</div>
+                <div className="text-4xl font-black tabular-nums">{totalEGP.toLocaleString()} ج.م</div>
+                <div className="text-[#F5C754] font-black text-xl tabular-nums">${totalUSD.toLocaleString()} USD</div>
               </div>
-              <div className="flex gap-8">
+              <div className="flex gap-6">
                 <div className="text-center">
-                  <div className="text-3xl font-black">555</div>
+                  <div className="text-3xl font-black tabular-nums">{totalHours}</div>
                   <div className="text-xs font-bold opacity-60">ساعة عمل</div>
                 </div>
                 <div className="w-px bg-white/20" />
                 <div className="text-center">
-                  <div className="text-xl font-black text-green-400">189h</div>
-                  <div className="text-xs font-bold opacity-60">مكتمل</div>
+                  <div className="text-xl font-black text-slate-300 tabular-nums">{selectedCount}</div>
+                  <div className="text-xs font-bold opacity-60">ميزة محددة</div>
                 </div>
                 <div className="w-px bg-white/20" />
                 <div className="text-center">
-                  <div className="text-xl font-black text-amber-400">366h</div>
-                  <div className="text-xs font-bold opacity-60">متبقي</div>
+                  <div className="text-sm font-black text-[#F5C754]">350 ج.م/h</div>
+                  <div className="text-xs font-bold opacity-60">سعر الساعة</div>
                 </div>
               </div>
             </div>
 
-            {/* Progress bar */}
-            <div className="bg-white rounded-3xl border border-slate-100 shadow-md p-6 mb-10">
-              <div className="flex justify-between items-center mb-3">
-                <span className="text-sm font-black text-slate-900">نسبة الإنجاز</span>
-                <span className="text-sm font-black text-[#4F46E5]">34% مكتمل</span>
-              </div>
-              <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-l from-[#4F46E5] to-[#818CF8] rounded-full" style={{ width: '34%' }} />
-              </div>
-              <div className="flex justify-between mt-2 text-[11px] font-bold">
-                <span className="text-[#4F46E5]">189 ساعة مكتملة</span>
-                <span className="text-slate-400">366 ساعة متبقية</span>
-              </div>
+            {/* Page / Dashboard selectors */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+              <MultiSelect
+                label="الصفحات — تطبيق الطالب"
+                icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>}
+                options={PAGES_OPTIONS}
+                selected={selectedPages}
+                onChange={setSelectedPages}
+              />
+              <MultiSelect
+                label="اللوحات — المعلم والذكاء الاصطناعي"
+                icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 5a1 1 0 011-1h4a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 12a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1v-7z" /></svg>}
+                options={DASHBOARDS_OPTIONS}
+                selected={selectedDashboards}
+                onChange={setSelectedDashboards}
+              />
+              <MultiSelect
+                label="لوحة الأدمن — الميزات"
+                icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>}
+                options={ADMIN_OPTIONS}
+                selected={selectedAdmin}
+                onChange={setSelectedAdmin}
+              />
             </div>
 
-            {/* Part A */}
-            <div className="mb-10">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="flex-1 h-px bg-slate-200" />
-                <div className="flex items-center gap-2 bg-green-100 text-green-700 px-4 py-2 rounded-full">
-                  <CheckIcon />
-                  <span className="text-sm font-black">الجزء أ — العمل المكتمل</span>
-                  <span className="text-xs font-bold opacity-70">189 ساعة · 66,150 ج.م · $1,323</span>
-                </div>
-                <div className="flex-1 h-px bg-slate-200" />
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                {PART_A.map(m => {
-                  const c = COLOR_MAP[m.color];
-                  return (
-                    <div key={m.id} className={`bg-white rounded-3xl border-2 ${c.border} shadow-md overflow-hidden`}>
-                      <div className={`${c.bg} p-4 text-white`}>
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-xs font-black opacity-80">{m.id}</span>
-                          <span className="bg-white/20 text-[10px] font-black px-2 py-0.5 rounded-full">✓ مكتمل</span>
+            {/* Legend */}
+            <div className="flex flex-wrap gap-3 mb-6">
+              {Object.entries(TYPE_LABELS).map(([type, label]) => (
+                <span key={type} className={`text-xs font-bold px-3 py-1.5 rounded-full ${TYPE_COLORS[type]}`}>{label}</span>
+              ))}
+              <span className="text-xs font-bold text-slate-400 self-center">— اضغط على الميزة لتفعيلها أو تعطيلها · اضغط على الساعات لتعديلها</span>
+            </div>
+
+            {/* Feature cards grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-10">
+              {visibleFeatures.map(f => {
+                const c = COLOR_MAP[f.color] || COLOR_MAP.slate;
+                const fHours = f.items.reduce((a, i) => a + i.hours, 0);
+                const fEGP = fHours * RATE_PER_HOUR;
+                const fUSD = fHours * RATE_USD_PER_HOUR;
+                return (
+                  <div
+                    key={f.id}
+                    className={`bg-white rounded-3xl border-2 overflow-hidden transition-all duration-200 ${
+                      f.selected ? `${c.border} shadow-md` : 'border-slate-100 shadow-sm opacity-55'
+                    }`}
+                  >
+                    {/* Card header — click to toggle */}
+                    <button
+                      onClick={() => toggleFeature(f.id)}
+                      className={`w-full text-right p-4 border-b flex items-center justify-between gap-3 transition-colors ${
+                        f.selected ? `${c.light} ${c.border}` : 'bg-slate-50 border-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        {/* Checkbox */}
+                        <span className={`w-5 h-5 rounded-md border-2 flex-shrink-0 flex items-center justify-center transition-all ${
+                          f.selected ? `${c.bg} border-transparent` : 'border-slate-300 bg-white'
+                        }`}>
+                          {f.selected && (
+                            <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                        </span>
+                        <div className="text-right">
+                          <div className={`text-[10px] font-black ${f.selected ? c.text : 'text-slate-400'}`}>{f.id}</div>
+                          <div className="font-black text-slate-900 text-sm leading-tight">{f.title}</div>
                         </div>
-                        <h4 className="font-black text-lg leading-tight">{m.title}</h4>
-                        <p className="text-xs opacity-75 font-medium">{m.titleEn}</p>
                       </div>
-                      <div className="p-4">
-                        <div className="grid grid-cols-3 gap-2 mb-4">
-                          {[
-                            { l: 'الساعات', v: `${m.hours}h` },
-                            { l: 'بالجنيه', v: `${m.egp.toLocaleString()}` },
-                            { l: 'بالدولار', v: `$${m.usd}` },
-                          ].map(s => (
-                            <div key={s.l} className={`${c.light} rounded-xl p-2 text-center`}>
-                              <div className={`text-xs font-black ${c.text}`}>{s.v}</div>
-                              <div className="text-[9px] text-slate-400 font-bold">{s.l}</div>
-                            </div>
-                          ))}
+                      <div className="text-left flex-shrink-0">
+                        <div className={`text-base font-black tabular-nums ${f.selected ? c.text : 'text-slate-400'}`}>{fHours}h</div>
+                        <div className="text-[10px] text-slate-400 font-medium tabular-nums">{fEGP.toLocaleString()} ج.م</div>
+                      </div>
+                    </button>
+
+                    {/* Items list */}
+                    <div className="p-4 space-y-2.5">
+                      {f.items.map(item => (
+                        <div key={item.id} className="flex items-center gap-2">
+                          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md flex-shrink-0 whitespace-nowrap ${TYPE_COLORS[item.type]}`}>
+                            {TYPE_LABELS[item.type]}
+                          </span>
+                          <span className="text-[11px] text-slate-600 font-medium flex-1 leading-tight">{item.name}</span>
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <input
+                              type="number"
+                              min="0"
+                              value={item.hours}
+                              disabled={!f.selected}
+                              onChange={e => updateHours(f.id, item.id, e.target.value)}
+                              className={`w-14 text-center text-xs font-black border-2 rounded-xl py-1 focus:outline-none transition-colors ${
+                                f.selected
+                                  ? `${c.border} ${c.text} focus:ring-2 focus:ring-[#4F46E5]/20`
+                                  : 'border-slate-100 text-slate-300 bg-slate-50'
+                              }`}
+                            />
+                            <span className="text-[10px] text-slate-400 font-bold">h</span>
+                          </div>
                         </div>
-                        <ul className="space-y-1.5">
-                          {m.items.map(item => (
-                            <li key={item.name} className="flex items-start justify-between gap-2">
-                              <span className="text-[11px] text-slate-600 font-medium flex-1">{item.name}</span>
-                              <span className={`text-[10px] font-black ${c.text} flex-shrink-0`}>{item.hours}h</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                      ))}
                     </div>
-                  );
-                })}
-              </div>
+
+                    {/* Card footer subtotal */}
+                    {f.selected && (
+                      <div className={`${c.light} border-t ${c.border} px-4 py-2 flex justify-between items-center`}>
+                        <span className={`text-[10px] font-black ${c.text}`}>{fHours} ساعة</span>
+                        <span className={`text-[10px] font-black ${c.text} tabular-nums`}>{fEGP.toLocaleString()} ج.م · ${fUSD}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
-            {/* Part B */}
-            <div className="mb-10">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="flex-1 h-px bg-slate-200" />
-                <div className="flex items-center gap-2 bg-amber-100 text-amber-700 px-4 py-2 rounded-full">
-                  <span className="text-sm">⏳</span>
-                  <span className="text-sm font-black">الجزء ب — العمل المتبقي</span>
-                  <span className="text-xs font-bold opacity-70">366 ساعة · 128,100 ج.م · $2,562</span>
-                </div>
-                <div className="flex-1 h-px bg-slate-200" />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
-                {PART_B.map(m => {
-                  const c = COLOR_MAP[m.color];
-                  return (
-                    <div key={m.id} className="bg-white rounded-3xl border border-slate-100 shadow-md overflow-hidden hover:shadow-lg transition-shadow">
-                      <div className={`${c.light} border-b ${c.border} p-4`}>
-                        <div className="flex items-center justify-between mb-1">
-                          <span className={`text-xs font-black ${c.text}`}>{m.id}</span>
-                          <span className={`${c.bg} text-white text-[10px] font-black px-2 py-0.5 rounded-full`}>{m.hours}h</span>
-                        </div>
-                        <h4 className="font-black text-slate-900 text-sm leading-tight">{m.title}</h4>
-                        <div className="flex gap-2 mt-2">
-                          <span className={`text-xs font-black ${c.text}`}>{m.egp.toLocaleString()} ج.م</span>
-                          <span className="text-slate-300">·</span>
-                          <span className="text-xs font-bold text-slate-500">${m.usd}</span>
-                        </div>
-                      </div>
-                      <div className="p-4">
-                        <ul className="space-y-1.5">
-                          {m.items.map(item => (
-                            <li key={item.name} className="flex items-start justify-between gap-2">
-                              <span className="text-[10px] text-slate-500 font-medium flex-1 leading-tight">{item.name}</span>
-                              <span className={`text-[10px] font-black ${c.text} flex-shrink-0`}>{item.hours}h</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Summary table */}
+            {/* Summary table — only selected features */}
             <div className="bg-white rounded-3xl border border-slate-100 shadow-md overflow-hidden mb-10">
-              <div className="p-6 border-b border-slate-100">
-                <h3 className="font-black text-slate-900 text-lg">جدول ملخص المشروع</h3>
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="font-black text-slate-900 text-lg">ملخص الميزات المحددة</h3>
+                <span className="text-xs font-bold text-slate-400">{selectedCount} ميزة · {totalHours} ساعة</span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 border-b border-slate-100">
                     <tr>
-                      <th className="text-right px-6 py-3 text-xs font-black text-slate-400 uppercase">الوحدة</th>
-                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400 uppercase">الساعات</th>
-                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400 uppercase">بالجنيه</th>
-                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400 uppercase">بالدولار</th>
-                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400 uppercase">الحالة</th>
+                      <th className="text-right px-5 py-3 text-xs font-black text-slate-400">الميزة</th>
+                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400">الساعات</th>
+                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400">بالجنيه</th>
+                      <th className="text-center px-4 py-3 text-xs font-black text-slate-400">بالدولار</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50">
-                    {[...PART_A.map(m => ({ ...m, status: 'مكتمل' })), ...PART_B.map(m => ({ ...m, status: 'متبقي' }))].map(m => {
-                      const c = COLOR_MAP[m.color];
+                    {visibleFeatures.filter(f => f.selected).map(f => {
+                      const c = COLOR_MAP[f.color] || COLOR_MAP.slate;
+                      const fh = f.items.reduce((a, i) => a + i.hours, 0);
                       return (
-                        <tr key={m.id} className="hover:bg-slate-50 transition-colors">
-                          <td className="px-6 py-3">
+                        <tr key={f.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="px-5 py-3">
                             <div className="flex items-center gap-2">
-                              <span className={`w-6 h-6 ${c.bg} rounded-lg flex items-center justify-center text-white text-[9px] font-black flex-shrink-0`}>{m.id}</span>
-                              <span className="font-bold text-slate-800 text-sm">{m.title}</span>
+                              <span className={`w-6 h-6 ${c.bg} rounded-lg flex items-center justify-center text-white text-[9px] font-black flex-shrink-0`}>{f.id}</span>
+                              <span className="font-bold text-slate-800 text-sm">{f.title}</span>
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-center font-black text-slate-700">{m.hours}h</td>
-                          <td className="px-4 py-3 text-center font-bold text-slate-600">{m.egp.toLocaleString()}</td>
-                          <td className="px-4 py-3 text-center font-bold text-slate-600">${m.usd}</td>
-                          <td className="px-4 py-3 text-center">
-                            <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${m.status === 'مكتمل' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                              {m.status === 'مكتمل' ? '✓ مكتمل' : '⏳ متبقي'}
-                            </span>
-                          </td>
+                          <td className="px-4 py-3 text-center font-black text-slate-700 tabular-nums">{fh}h</td>
+                          <td className="px-4 py-3 text-center font-bold text-slate-600 tabular-nums">{(fh * RATE_PER_HOUR).toLocaleString()}</td>
+                          <td className="px-4 py-3 text-center font-bold text-slate-600 tabular-nums">${fh * RATE_USD_PER_HOUR}</td>
                         </tr>
                       );
                     })}
                     <tr className="bg-[#4F46E5]/5 border-t-2 border-[#4F46E5]/20">
-                      <td className="px-6 py-4"><span className="font-black text-[#4F46E5]">الإجمالي الكامل</span></td>
-                      <td className="px-4 py-4 text-center font-black text-[#4F46E5] text-lg">555h</td>
-                      <td className="px-4 py-4 text-center font-black text-[#4F46E5]">194,250</td>
-                      <td className="px-4 py-4 text-center font-black text-[#4F46E5]">$3,885</td>
-                      <td className="px-4 py-4 text-center">
-                        <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-[#4F46E5]/10 text-[#4F46E5]">350 ج.م/ساعة</span>
-                      </td>
+                      <td className="px-5 py-4"><span className="font-black text-[#4F46E5]">الإجمالي</span></td>
+                      <td className="px-4 py-4 text-center font-black text-[#4F46E5] text-lg tabular-nums">{totalHours}h</td>
+                      <td className="px-4 py-4 text-center font-black text-[#4F46E5] tabular-nums">{totalEGP.toLocaleString()}</td>
+                      <td className="px-4 py-4 text-center font-black text-[#4F46E5] tabular-nums">${totalUSD}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1295,7 +1546,8 @@ export default function PricingPage() {
               <div className="mt-4 text-[10px] text-slate-400 font-bold">* العرض صالح لمدة 30 يوماً من تاريخه</div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ── BOTTOM RECOMMENDATION ─────────────────────────── */}
         <div className="mt-20 bg-gradient-to-l from-[#4F46E5] to-[#818CF8] rounded-3xl p-8 text-white text-center">
